@@ -82,6 +82,16 @@
   .tier-updated{ font-size:12px; color:var(--seal); margin:0 0 16px; }
   .row{ display:flex; gap:10px; }
   .row input{ flex:1; padding:11px 12px; border-radius:8px; border:1.5px solid var(--border); background:var(--light-gray); font:inherit; font-size:14px; outline:none; }
+  textarea.paste{ width:100%; min-height:130px; padding:12px; border-radius:10px; border:1.5px solid var(--border); background:var(--light-gray); font:12.5px/1.4 ui-monospace, Menlo, Consolas, monospace; color:var(--elephant); outline:none; resize:vertical; }
+  textarea.paste:focus{ border-color:var(--jungle); background:#fff; }
+  .imp-box{ background:#fff; border:1px solid var(--border); border-radius:12px; padding:20px; margin-bottom:16px; }
+  .imp-box h3{ margin:0 0 6px; font-size:15px; }
+  .imp-box p{ margin:0 0 12px; color:var(--seal); font-size:13px; line-height:1.5; }
+  .st-ok{ color:#00695C; font-weight:700; } .st-err{ color:var(--candy); font-weight:700; } .st-skip{ color:var(--seal); font-weight:700; } .st-run{ color:var(--honey); font-weight:700; }
+  .imp-actions{ display:flex; gap:10px; flex-wrap:wrap; align-items:center; margin:14px 0; }
+  .imp-actions .grow{ flex:1; }
+  .progress{ height:8px; background:var(--light-gray); border-radius:99px; overflow:hidden; margin:10px 0 0; }
+  .progress > div{ height:100%; background:var(--jungle); width:0; transition:width .2s; }
   @media (max-width:760px){
     header{ padding:16px 18px; } main{ padding:24px 16px 60px; }
     table, thead, tbody, tr, th, td{ display:block; }
@@ -135,7 +145,7 @@ async function loadApps() { const d = await api('/api/admin-apps'); Object.assig
 async function loadAudit() { const d = await api('/api/admin-audit'); S.eventos = d.eventos; }
 
 function render() {
-  const tabs = [['usuarios', 'Usuarios'], ['apps', 'Aplicaciones'], ['auditoria', 'Auditoría']];
+  const tabs = [['usuarios', 'Usuarios'], ['importar', 'Importar usuarios'], ['apps', 'Aplicaciones'], ['auditoria', 'Auditoría']];
   if (S.legacy) tabs.push(['niveles', 'Contraseñas por nivel (temporal)']);
   main.innerHTML = `
     <h1>Administración</h1>
@@ -150,6 +160,7 @@ function render() {
   }));
   const p = document.getElementById('panel');
   if (S.tab === 'usuarios') renderUsers(p);
+  else if (S.tab === 'importar') renderImport(p);
   else if (S.tab === 'apps') renderApps(p);
   else if (S.tab === 'auditoria') renderAudit(p);
   else renderNiveles(p);
@@ -273,6 +284,160 @@ function openApp(a) {
       dlg.close(); await loadApps(); render(); say('appMsg', 'Guardado.', true);
     } catch (err) { say('dlgAppMsg', err.message, false); btn.disabled = false; }
   };
+}
+
+
+/* ---------- Importar usuarios (carga masiva desde Excel) ---------- */
+const IMP = { rows: [], running: false, finished: false, filename: '' };
+const ROL_ALIAS = { socio: 'socios', socios: 'socios', lider: 'lideres', lideres: 'lideres', gerente: 'gerentes', gerentes: 'gerentes', supervisor: 'supervisores', supervisores: 'supervisores', colaborador: 'colaboradores', colaboradores: 'colaboradores', administrativo: 'administrativos', administrativos: 'administrativos' };
+const norm = (s) => String(s == null ? '' : s).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+function parseTable(text) {
+  text = String(text || '').replace(/^﻿/, '');
+  const first = text.split(/\r?\n/)[0] || '';
+  const count = (ch) => (first.match(new RegExp(ch === '\t' ? '\\t' : ch, 'g')) || []).length;
+  const delim = [['\t', count('\t')], [';', count(';')], [',', count(',')]].sort((a, b) => b[1] - a[1])[0][0];
+  const rows = []; let row = [], cell = '', q = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (q) { if (c === '"') { if (text[i + 1] === '"') { cell += '"'; i++; } else q = false; } else cell += c; }
+    else if (c === '"') q = true;
+    else if (c === delim) { row.push(cell); cell = ''; }
+    else if (c === '\n') { row.push(cell); rows.push(row); row = []; cell = ''; }
+    else if (c !== '\r') cell += c;
+  }
+  if (cell !== '' || row.length) { row.push(cell); rows.push(row); }
+  return rows.filter((r) => r.some((x) => String(x).trim() !== ''));
+}
+
+function genPassword() {
+  const alpha = 'abcdefghjkmnpqrstuvwxyzACDEFGHJKLMNPQRTUVWXY346789';
+  const bytes = new Uint32Array(10); crypto.getRandomValues(bytes);
+  return Array.from(bytes, (b) => alpha[b % alpha.length]).join('');
+}
+
+function buildImport(text) {
+  const table = parseTable(text);
+  if (table.length < 2) return { error: 'Pega también la fila de encabezados y al menos una persona.' };
+  const head = table[0].map(norm);
+  const find = (...names) => head.findIndex((h) => names.includes(h));
+  const idx = { nombre: find('nombre', 'nombre completo'), correo: find('correo', 'email', 'e-mail', 'correo electronico'), rol: find('rol'), suc: find('sucursales', 'sucursal'), pass: find('contrasena', 'password', 'contrasena inicial') };
+  const faltan = ['nombre', 'correo', 'rol', 'suc'].filter((k) => idx[k] < 0);
+  if (faltan.length) return { error: 'Faltan columnas: ' + faltan.map((k) => ({ nombre: 'Nombre', correo: 'Correo', rol: 'Rol', suc: 'Sucursales' }[k])).join(', ') + '. Copia también la fila de encabezados.' };
+
+  const existentes = new Set(S.users.map((u) => u.email.toLowerCase()));
+  const vistos = new Set();
+  const rows = table.slice(1).map((r, i) => {
+    const get = (k) => (idx[k] >= 0 ? String(r[idx[k]] == null ? '' : r[idx[k]]).trim() : '');
+    const o = { n: i + 1, nombre: get('nombre').replace(/\s+/g, ' '), correo: get('correo').toLowerCase(), rolTxt: get('rol'), sucTxt: get('suc'), password: get('pass'), status: 'pendiente', msg: '' };
+    const errs = [];
+    if (!o.nombre) errs.push('falta el nombre');
+    if (!EMAIL_RE.test(o.correo)) errs.push('correo inválido');
+    o.rol = ROL_ALIAS[norm(o.rolTxt)];
+    if (!o.rol) errs.push('rol no reconocido “' + o.rolTxt + '”');
+    const toks = o.sucTxt.split(/[|;,\/]+/).map(norm).filter(Boolean);
+    const cods = new Set();
+    toks.forEach((t) => {
+      if (t === 'todas' || t === 'todos') { S.sucursales.forEach((s) => cods.add(s.codigo)); return; }
+      const m = S.sucursales.find((s) => s.codigo === t || norm(s.nombre) === t || (t.length >= 3 && norm(s.nombre).includes(t)));
+      if (m) cods.add(m.codigo); else errs.push('sucursal desconocida “' + t + '”');
+    });
+    o.sucursales = [...cods];
+    if (o.rol && o.rol !== 'socios' && !o.sucursales.length) errs.push('falta la sucursal');
+    if (o.password && o.password.length < 8) errs.push('contraseña de menos de 8 caracteres');
+    if (EMAIL_RE.test(o.correo)) {
+      if (vistos.has(o.correo)) errs.push('correo repetido en la lista'); vistos.add(o.correo);
+      if (existentes.has(o.correo)) { o.status = 'omitido'; o.msg = 'Ya tiene acceso'; }
+    }
+    if (errs.length) { o.status = 'error'; o.msg = errs.join('; '); }
+    if (!o.password) { o.password = genPassword(); o.generada = true; }
+    return o;
+  });
+  return { rows };
+}
+
+const stLabel = (o) => ({ pendiente: ['', 'Listo para crear'], creando: ['st-run', 'Creando…'], ok: ['st-ok', 'Creado' + (o.vinculado ? ' (vinculado a usuario existente)' : '')], omitido: ['st-skip', o.msg || 'Omitido'], error: ['st-err', o.msg || 'Error'] }[o.status]);
+
+function renderImport(p) {
+  const rows = IMP.rows;
+  const nOk = rows.filter((r) => r.status === 'pendiente').length;
+  const nErr = rows.filter((r) => r.status === 'error').length;
+  p.innerHTML = `
+    <div class="imp-box">
+      <h3>1. Pega tu lista</h3>
+      <p>En Excel selecciona desde los encabezados (<b>Nombre, Correo, Rol, Sucursales, Contraseña</b>) hasta la última persona, cópialo y pégalo aquí. Si dejas la contraseña vacía, el portal genera una. También puedes cargar un archivo .csv.</p>
+      <textarea class="paste" id="impText" placeholder="Nombre\tCorreo\tRol\tSucursales\tContraseña&#10;Ana Pérez\tana.perez@cofkicafe.com\tcolaboradores\tgm3\t..." ${IMP.running ? 'disabled' : ''}></textarea>
+      <div class="imp-actions">
+        <button id="impReview" ${IMP.running ? 'disabled' : ''}>Revisar lista</button>
+        <label class="btn ghost" style="cursor:pointer;display:inline-block;">Cargar .csv<input type="file" id="impFile" accept=".csv,.txt,text/csv" hidden></label>
+        <button class="ghost" id="impTpl">Descargar plantilla</button>
+      </div>
+    </div>
+    ${rows.length ? `<div class="imp-box">
+      <h3>2. Revisa y crea</h3>
+      <p>${rows.length} fila(s): <b>${nOk}</b> listas para crear${nErr ? `, <b class="st-err">${nErr} con errores</b> (corrígelas y vuelve a pegar)` : ''}${rows.some((r) => r.status === 'omitido') ? ', ' + rows.filter((r) => r.status === 'omitido').length + ' ya existen y se omiten' : ''}. Se crean solo las listas; las que tienen error no se tocan.</p>
+      <div class="card"><table><thead><tr><th>#</th><th>Nombre</th><th>Correo</th><th>Rol</th><th>Sucursales</th><th>Estado</th></tr></thead><tbody>
+        ${rows.map((o) => { const [cls, txt] = stLabel(o); return `<tr><td>${o.n}</td><td>${esc(o.nombre)}</td><td>${esc(o.correo)}</td><td>${o.rol ? chip(ROLE_LABEL[o.rol], o.rol) : chip(o.rolTxt || '—', 'off')}</td><td><div class="chips">${o.rol === 'socios' ? chip('Todas') : o.sucursales.map((s) => chip(sucNombre(s))).join('')}</div></td><td class="${cls}">${esc(txt)}</td></tr>`; }).join('')}
+      </tbody></table></div>
+      <div class="progress"><div id="impBar" style="width:${rows.length ? Math.round(rows.filter((r) => ['ok', 'omitido', 'error'].includes(r.status) && IMP.finished || r.status === 'ok').length / rows.length * 100) : 0}%"></div></div>
+      <div class="imp-actions">
+        <button id="impGo" ${(!nOk || IMP.running) ? 'disabled' : ''}>${IMP.running ? 'Creando…' : 'Crear ' + nOk + ' usuario(s)'}</button>
+        <span class="grow"></span>
+        <button class="ghost" id="impCopy" ${rows.some((r) => r.status === 'ok') ? '' : 'disabled'}>Copiar credenciales</button>
+        <button class="ghost" id="impDl" ${rows.some((r) => r.status === 'ok') ? '' : 'disabled'}>Descargar credenciales (.csv)</button>
+      </div>
+      <p class="msg" id="impMsg"></p>
+    </div>` : ''}`;
+  document.getElementById('impReview').onclick = () => {
+    const r = buildImport(document.getElementById('impText').value);
+    if (r.error) { IMP.rows = []; renderImport(p); say('impMsg', r.error, false); const m = document.createElement('p'); m.className = 'msg err'; m.textContent = r.error; document.getElementById('impText').insertAdjacentElement('afterend', m); return; }
+    IMP.rows = r.rows; IMP.finished = false; renderImport(p);
+  };
+  document.getElementById('impFile').onchange = async (e) => { const f = e.target.files[0]; if (!f) return; document.getElementById('impText').value = await f.text(); };
+  document.getElementById('impTpl').onclick = () => download('plantilla_usuarios_portal.csv', 'Nombre,Correo,Rol,Sucursales,Contraseña\nAna Pérez,ana.perez@cofkicafe.com,colaboradores,gm3,\nLuis Gómez,luis.gomez@cofkicafe.com,gerentes,aurora|serena,\n');
+  const go = document.getElementById('impGo'); if (go) go.onclick = () => runImport(p);
+  const cp = document.getElementById('impCopy'); if (cp) cp.onclick = async () => { try { await navigator.clipboard.writeText(credsTable('\t')); say('impMsg', 'Copiado. Pégalo en Excel.', true); } catch (_) { say('impMsg', 'No se pudo copiar; usa “Descargar”.', false); } };
+  const dl = document.getElementById('impDl'); if (dl) dl.onclick = () => download('credenciales_portal.csv', credsTable(','));
+}
+
+function credsTable(d) {
+  const q = (v) => (d === ',' ? '"' + String(v).replace(/"/g, '""') + '"' : String(v).replace(/[\t\n]/g, ' '));
+  const rows = [['Nombre', 'Correo', 'Contraseña', 'Rol', 'Sucursales']].concat(IMP.rows.filter((r) => r.status === 'ok').map((o) => [o.nombre, o.correo, o.vinculado ? '(conserva su contraseña actual)' : o.password, ROLE_LABEL[o.rol], o.rol === 'socios' ? 'Todas' : o.sucursales.map(sucNombre).join(' | ')]));
+  return rows.map((r) => r.map(q).join(d)).join('\n');
+}
+function download(name, text) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob(['﻿' + text], { type: 'text/csv;charset=utf-8' }));
+  a.download = name; document.body.appendChild(a); a.click(); a.remove();
+}
+
+async function runImport(p) {
+  if (IMP.running) return;
+  const queue = IMP.rows.filter((r) => r.status === 'pendiente');
+  if (!queue.length) return;
+  if (!confirm(`Se crearán ${queue.length} usuario(s). ¿Continuar?`)) return;
+  IMP.running = true; renderImport(p);
+  let done = 0, i = 0;
+  const bar = () => { const el = document.getElementById('impBar'); if (el) el.style.width = Math.round(done / queue.length * 100) + '%'; };
+  const worker = async () => {
+    while (i < queue.length) {
+      const o = queue[i++]; o.status = 'creando';
+      try {
+        const r = await api('/api/admin-users', { method: 'POST', body: { email: o.correo, nombre: o.nombre, rol: o.rol, sucursales: o.sucursales, password: o.password } });
+        o.status = 'ok'; o.vinculado = !!r.vinculado;
+      } catch (err) {
+        if (/ya tiene acceso/i.test(err.message)) { o.status = 'omitido'; o.msg = 'Ya tiene acceso'; } else { o.status = 'error'; o.msg = err.message; }
+      }
+      done++; bar();
+    }
+  };
+  await Promise.all([worker(), worker(), worker()]);
+  IMP.running = false; IMP.finished = true;
+  try { await loadUsers(); } catch (_) {}
+  renderImport(p);
+  const ok = IMP.rows.filter((r) => r.status === 'ok').length, bad = IMP.rows.filter((r) => r.status === 'error').length;
+  say('impMsg', `Listo: ${ok} creado(s)${bad ? `, ${bad} con error (revisa la tabla)` : ''}. Descarga las credenciales antes de salir de esta pantalla.`, !bad);
 }
 
 /* ---------- Auditoría ---------- */
