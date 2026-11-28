@@ -31,7 +31,20 @@ exports.handler = safe(async (event) => {
       if (!suc.length || esSocio) return true; // vacío = todas las sucursales; socios ven todas
       return suc.some((s) => (session.sucursales || []).includes(s));
     })
-    .map((a) => ({ id: a.id, name: a.nombre, description: a.descripcion, url: a.url, minTier: accentFor(a.roles_autorizados) }));
+    .map((a) => ({ id: a.id, name: a.nombre, description: a.descripcion, url: a.url, modulo: a.modulo || null, minTier: accentFor(a.roles_autorizados) }));
+
+  // Módulos (Fase B1). Si la tabla aún no existe, el portal sigue funcionando sin módulos.
+  // Cada persona ve solo los módulos con apps para ella; los socios ven además los vacíos como "próximamente".
+  let modulos = [];
+  try {
+    const mods = await rest.select('portal_modulos', 'visible=eq.true&order=orden.asc,nombre.asc');
+    modulos = mods
+      .map((m) => ({ id: m.id, nombre: m.nombre, descripcion: m.descripcion, total: apps.filter((a) => a.modulo === m.id).length }))
+      .filter((m) => m.total > 0 || esSocio)
+      .map((m) => ({ ...m, proximamente: m.total === 0 }));
+  } catch (e) {
+    console.error('portal error: modulos no disponibles -', e.message);
+  }
 
   return json(200, {
     role: session.role,
@@ -40,6 +53,7 @@ exports.handler = safe(async (event) => {
     sucursales: session.sucursales,
     legacy: false,
     isAdmin: esSocio,
+    modulos,
     apps,
   });
 });

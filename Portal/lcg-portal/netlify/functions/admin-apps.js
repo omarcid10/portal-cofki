@@ -5,7 +5,7 @@ const { json, parseBody, safe } = require('./lib/http');
 
 const SLUG_RE = /^[a-z0-9][a-z0-9-]{1,60}$/;
 
-async function validar(b, validas, parcial) {
+async function validar(b, validas, parcial, modulosValidos = []) {
   const out = {};
   if (!parcial || b.nombre !== undefined) {
     const n = String(b.nombre || '').trim();
@@ -18,7 +18,11 @@ async function validar(b, validas, parcial) {
     if (!/^https:\/\/[^\s]+$/i.test(u)) return { error: 'La URL debe empezar con https://' };
     out.url = u;
   }
-  if (!parcial || b.modulo !== undefined) out.modulo = b.modulo ? String(b.modulo).trim() : null;
+  if (!parcial || b.modulo !== undefined) {
+    const m = b.modulo ? String(b.modulo).trim() : null;
+    if (m && modulosValidos.length && !modulosValidos.includes(m)) return { error: 'Módulo inválido' };
+    out.modulo = m;
+  }
   if (!parcial || b.icono !== undefined) out.icono = b.icono ? String(b.icono).trim() : null;
   if (!parcial || b.estado !== undefined) {
     const e = b.estado || 'disponible';
@@ -54,18 +58,22 @@ exports.handler = safe(async (event) => {
       rest.select('portal_apps', 'order=orden.asc,nombre.asc'),
       rest.select('portal_sucursales', 'order=orden.asc'),
     ]);
-    return json(200, { apps, sucursales, roles: ROLES, estados: ESTADOS });
+    let modulos = [];
+    try { modulos = await rest.select('portal_modulos', 'order=orden.asc,nombre.asc'); } catch (e) { console.error('portal error: modulos -', e.message); }
+    return json(200, { apps, sucursales, modulos, roles: ROLES, estados: ESTADOS });
   }
 
   const b = parseBody(event);
   if (!b) return json(400, { error: 'JSON inválido' });
   const validas = (await rest.select('portal_sucursales')).map((s) => s.codigo);
+  let modulosValidos = [];
+  try { modulosValidos = (await rest.select('portal_modulos')).map((m) => m.id); } catch (_) { /* tabla aún no creada */ }
 
   if (method === 'POST') {
     const id = String(b.id || '').trim().toLowerCase();
     if (!SLUG_RE.test(id)) return json(400, { error: 'El identificador solo puede tener minúsculas, números y guiones (ej. solicitudes-compras)' });
     if ((await rest.select('portal_apps', `id=eq.${enc(id)}`)).length) return json(409, { error: 'Ya existe una app con ese identificador' });
-    const v = await validar(b, validas, false);
+    const v = await validar(b, validas, false, modulosValidos);
     if (v.error) return json(400, { error: v.error });
     const app = await rest.insert('portal_apps', { id, ...v.out });
     await audit(actor, 'crear_app', id, { nombre: v.out.nombre, roles: v.out.roles_autorizados });
@@ -75,7 +83,7 @@ exports.handler = safe(async (event) => {
   if (method === 'PUT') {
     if (!b.id) return json(400, { error: 'Falta el id' });
     if (!(await rest.select('portal_apps', `id=eq.${enc(b.id)}`)).length) return json(404, { error: 'App no encontrada' });
-    const v = await validar(b, validas, true);
+    const v = await validar(b, validas, true, modulosValidos);
     if (v.error) return json(400, { error: v.error });
     if (!Object.keys(v.out).length) return json(400, { error: 'No hay cambios' });
     v.out.actualizado_en = new Date().toISOString();

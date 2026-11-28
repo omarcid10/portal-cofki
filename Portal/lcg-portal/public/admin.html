@@ -118,7 +118,7 @@ const ROLE_LABEL = { socios: 'Socios', lideres: 'Líderes', gerentes: 'Gerentes'
 const ESTADO_LABEL = { disponible: 'Disponible', en_desarrollo: 'En desarrollo', proximamente: 'Próximamente', inactiva: 'Inactiva' };
 const LEGACY_TIERS = ['socios', 'lideres', 'gerentes', 'equipo'];
 
-const S = { legacy: false, tab: 'usuarios', users: [], apps: [], sucursales: [], roles: [], estados: [], yo: null, eventos: [] };
+const S = { legacy: false, tab: 'usuarios', users: [], apps: [], sucursales: [], roles: [], estados: [], modulos: [], yo: null, eventos: [] };
 const main = document.getElementById('main');
 
 async function api(path, opts = {}) {
@@ -141,7 +141,7 @@ async function init() {
   render();
 }
 async function loadUsers() { const d = await api('/api/admin-users'); Object.assign(S, { users: d.users, sucursales: d.sucursales, roles: d.roles, yo: d.yo }); }
-async function loadApps() { const d = await api('/api/admin-apps'); Object.assign(S, { apps: d.apps, estados: d.estados }); if (!S.roles.length) S.roles = d.roles; if (!S.sucursales.length) S.sucursales = d.sucursales; }
+async function loadApps() { const d = await api('/api/admin-apps'); Object.assign(S, { apps: d.apps, estados: d.estados, modulos: d.modulos || [] }); if (!S.roles.length) S.roles = d.roles; if (!S.sucursales.length) S.sucursales = d.sucursales; }
 async function loadAudit() { const d = await api('/api/admin-audit'); S.eventos = d.eventos; }
 
 function render() {
@@ -241,9 +241,10 @@ async function deleteUser(u) {
 function renderApps(p) {
   p.innerHTML = `
     <div class="toolbar"><span class="hint">${S.apps.length} aplicación(es) en el catálogo · las cambias aquí, sin tocar código</span><button id="newApp">+ Nueva aplicación</button></div>
-    <div class="card">${S.apps.length ? `<table><thead><tr><th>Aplicación</th><th>Estado</th><th>Roles que la ven</th><th>Sucursales</th><th></th></tr></thead><tbody>
+    <div class="card">${S.apps.length ? `<table><thead><tr><th>Aplicación</th><th>Módulo</th><th>Estado</th><th>Roles que la ven</th><th>Sucursales</th><th></th></tr></thead><tbody>
       ${S.apps.map((a) => `<tr>
         <td><div class="main">${esc(a.nombre)}</div><div class="small">${esc(a.descripcion)}</div></td>
+        <td>${a.modulo ? esc((S.modulos.find((m) => m.id === a.modulo) || {}).nombre || a.modulo) : '<span class="small">—</span>'}</td>
         <td>${chip(ESTADO_LABEL[a.estado] || a.estado, a.estado === 'disponible' ? 'ok' : 'off')}<div class="small">Orden ${esc(a.orden)}</div></td>
         <td><div class="chips">${(a.roles_autorizados || []).length ? a.roles_autorizados.map((r) => chip(ROLE_LABEL[r] || r, r)).join('') : chip('Nadie', 'off')}</div></td>
         <td><div class="chips">${(a.sucursales_autorizadas || []).length ? a.sucursales_autorizadas.map((s) => chip(sucNombre(s))).join('') : chip('Todas')}</div></td>
@@ -264,7 +265,8 @@ function openApp(a) {
     <div class="f"><label class="t">Estado</label><select name="estado">${S.estados.map((e) => `<option value="${e}" ${a && a.estado === e ? 'selected' : ''}>${ESTADO_LABEL[e]}</option>`).join('')}</select>
       <div class="help">Solo las “Disponible” aparecen en el portal de los usuarios.</div></div>
     <div class="f"><label class="t">Orden</label><input type="number" name="orden" step="1" value="${esc(a ? a.orden : 0)}"></div>
-    <div class="f"><label class="t">Módulo (opcional)</label><input type="text" name="modulo" placeholder="Se usará en Cofki OS" value="${esc(a && a.modulo ? a.modulo : '')}"></div>
+    <div class="f"><label class="t">Módulo</label><select name="modulo"><option value="">— Sin módulo (solo aparece en Inicio) —</option>${S.modulos.map((m) => `<option value="${esc(m.id)}" ${a && a.modulo === m.id ? 'selected' : ''}>${esc(m.nombre)}</option>`).join('')}</select>
+      <div class="help">Define en qué sección del menú lateral aparece la app.${S.modulos.length ? '' : ' (Corre primero el SQL de la Fase B1 para ver los módulos.)'}</div></div>
     <div class="f"><label class="t">Roles que la ven</label><div class="checks">${checks('rol', S.roles.map((r) => ({ v: r, t: ROLE_LABEL[r] })), a ? a.roles_autorizados : [])}</div>
       <div class="help">Cada rol se marca por separado: no hay jerarquía automática.</div></div>
     <div class="f"><label class="t">Sucursales autorizadas</label><div class="checks">${checks('suc', S.sucursales.map((s) => ({ v: s.codigo, t: s.nombre })), a ? a.sucursales_autorizadas : [])}</div>
@@ -277,7 +279,7 @@ function openApp(a) {
   f.onsubmit = async (e) => {
     e.preventDefault();
     const btn = document.getElementById('saveApp'); btn.disabled = true;
-    const body = { nombre: f.nombre.value.trim(), descripcion: f.descripcion.value.trim(), url: f.url.value.trim(), estado: f.estado.value, orden: f.orden.value, modulo: f.modulo.value.trim(), roles_autorizados: picked(f, 'rol'), sucursales_autorizadas: picked(f, 'suc') };
+    const body = { nombre: f.nombre.value.trim(), descripcion: f.descripcion.value.trim(), url: f.url.value.trim(), estado: f.estado.value, orden: f.orden.value, modulo: f.modulo.value || null, roles_autorizados: picked(f, 'rol'), sucursales_autorizadas: picked(f, 'suc') };
     try {
       if (edit) { body.id = a.id; await api('/api/admin-apps', { method: 'PUT', body }); }
       else { body.id = f.id.value.trim().toLowerCase(); await api('/api/admin-apps', { method: 'POST', body }); }
