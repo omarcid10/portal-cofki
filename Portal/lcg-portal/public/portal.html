@@ -97,7 +97,7 @@
   .layout{ display:flex; align-items:flex-start; max-width:1320px; margin:0 auto; }
   nav#side{
     width:250px; flex:0 0 250px; position:sticky; top:0; align-self:flex-start;
-    max-height:100vh; overflow-y:auto; padding:28px 16px 40px 24px;
+    max-height:100vh; overflow-y:auto; overflow-x:hidden; padding:28px 16px 40px 24px;
   }
   .nav-title{ font-size:11px; font-weight:700; letter-spacing:.08em; text-transform:uppercase; color:var(--seal); margin:0 10px 10px; }
   .nav-item{
@@ -265,7 +265,7 @@ function renderNav() {
   const nav = document.getElementById('side');
   if (!allMods.length) { nav.style.display = 'none'; return; }
   nav.style.display = '';
-  const item = (id, label, n, soon) => `<button class="nav-item ${current === id ? 'active' : ''} ${soon ? 'soon' : ''}" data-mod="${esc(id)}"><span>${esc(label)}</span><span class="n">${soon ? 'Próximamente' : n}</span></button>`;
+  const item = (id, label, n, soon) => `<button class="nav-item ${current === id ? 'active' : ''} ${soon ? 'soon' : ''}" data-mod="${esc(id)}"><span>${esc(label)}</span><span class="n">${soon ? 'Pronto' : n}</span></button>`;
   nav.innerHTML = `<p class="nav-title">Cofki OS</p>` + item('inicio', 'Inicio', allApps.length, false) + `<div class="nav-sep"></div>` +
     allMods.map((m) => item(m.id, m.nombre, m.total, m.proximamente)).join('');
   nav.querySelectorAll('[data-mod]').forEach((b) => b.onclick = () => { document.getElementById('searchInput').value = ''; go(b.dataset.mod); });
