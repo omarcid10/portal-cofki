@@ -119,6 +119,14 @@
     margin:0 auto;
     padding:44px 40px 80px;
   }
+  .hello{ background:#fff; border:1px solid var(--border); border-radius:14px; padding:20px 22px; margin-bottom:18px; }
+  .hello b{ font-family:'Montserrat Alternates',sans-serif; font-size:20px; font-weight:800; }
+  .hello .meta{ margin-top:8px; display:flex; flex-wrap:wrap; gap:6px; align-items:center; font-size:12.5px; color:var(--seal); }
+  .hello .tag{ font-size:11.5px; font-weight:700; padding:4px 10px; border-radius:999px; background:var(--light-gray); color:var(--elephant); }
+  .notice:last-of-type{ margin-bottom:22px; }
+  .notice{ background:#FFF8E1; border:1px solid var(--butter); border-left:4px solid var(--honey); border-radius:12px; padding:14px 18px; margin-bottom:12px; }
+  .notice b{ display:block; font-size:14px; margin-bottom:2px; }
+  .notice span{ font-size:13px; color:var(--elephant); line-height:1.5; white-space:pre-line; }
   .group{ margin-bottom:34px; }
   .group h2{ font-family:'Montserrat Alternates',sans-serif; font-size:17px; font-weight:800; margin:0 0 14px; display:flex; align-items:center; gap:10px; }
   .group h2 button{ font:600 12px 'Montserrat',sans-serif; color:var(--jungle); background:none; border:0; cursor:pointer; padding:0; }
@@ -252,14 +260,31 @@
 const PILL_CLASS = { socios: 'socios', lideres: 'lideres', gerentes: 'gerentes', supervisores: 'gerentes' };
 const esc = (t) => String(t == null ? '' : t).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const safeUrl = (u) => (/^https:\/\//i.test(u) ? u : '#');
-let allApps = [], allMods = [], current = 'inicio', isSocio = false;
+let allApps = [], allMods = [], allNotices = [], me = {}, current = 'inicio', isSocio = false;
+const RECENT_KEY = 'cofki_recientes';
+function getRecent() { try { return JSON.parse(localStorage.getItem(RECENT_KEY) || '[]'); } catch (_) { return []; } }
+function pushRecent(id) { try { const r = [id].concat(getRecent().filter((x) => x !== id)).slice(0, 8); localStorage.setItem(RECENT_KEY, JSON.stringify(r)); } catch (_) {} }
 
 const cardHtml = (app) => `
-    <a class="app-card ${esc(app.minTier || '')}" href="${esc(safeUrl(app.url))}" target="_blank" rel="noopener">
+    <a class="app-card ${esc(app.minTier || '')}" data-app="${esc(app.id)}" href="${esc(safeUrl(app.url))}" target="_blank" rel="noopener">
       <p class="app-name">${esc(app.name)}</p>
       <p class="app-desc">${esc(app.description || '')}</p>
       <span class="app-open">Abrir →</span>
     </a>`;
+
+function homeTop() {
+  const nombre = (me.nombre || '').split(' ')[0];
+  const suc = (me.sucursalesNombres || []);
+  const sucTxt = isSocio || suc.length >= 3 ? 'Todas las sucursales' : '';
+  const tags = (sucTxt ? [sucTxt] : suc).map((s) => `<span class="tag">${esc(s)}</span>`).join('');
+  const rec = getRecent().map((id) => allApps.find((a) => a.id === id)).filter(Boolean).slice(0, 4);
+  return `<div class="hello"><b>Hola${nombre ? ', ' + esc(nombre) : ''} 👋</b><div class="meta"><span>${esc(me.roleLabel || '')}</span>${tags ? '·' + tags : ''}</div></div>` +
+    allNotices.map((n) => `<div class="notice"><b>${esc(n.titulo)}</b>${n.mensaje ? `<span>${esc(n.mensaje)}</span>` : ''}</div>`).join('') +
+    (rec.length ? `<section class="group"><h2>Tus apps recientes</h2><div class="grid">${rec.map(cardHtml).join('')}</div></section>` : '');
+}
+function wire() {
+  document.querySelectorAll('#content [data-app]').forEach((a) => a.addEventListener('click', () => pushRecent(a.dataset.app)));
+}
 
 function renderNav() {
   const nav = document.getElementById('side');
@@ -286,7 +311,7 @@ function render() {
     const found = allApps.filter((a) => a.name.toLowerCase().includes(q) || (a.description || '').toLowerCase().includes(q));
     title.textContent = 'Resultados'; sub.textContent = 'Búsqueda en todas tus apps.';
     content.className = found.length ? 'grid' : 'empty';
-    if (found.length) content.innerHTML = found.map(cardHtml).join(''); else content.textContent = 'No hay apps que coincidan con tu búsqueda.';
+    if (found.length) { content.innerHTML = found.map(cardHtml).join(''); wire(); } else content.textContent = 'No hay apps que coincidan con tu búsqueda.';
     return;
   }
   if (!allApps.length && current === 'inicio') {
@@ -297,13 +322,15 @@ function render() {
   if (!mod) { // Inicio: todas las apps, agrupadas por módulo cuando hay módulos
     current = 'inicio';
     title.textContent = 'Tus herramientas'; sub.textContent = 'Apps disponibles según tu acceso.';
-    if (!allMods.length) { content.className = 'grid'; content.innerHTML = allApps.map(cardHtml).join(''); return; }
+    const top = homeTop();
+    if (!allMods.length) { content.className = ''; content.innerHTML = top + `<div class="grid">${allApps.map(cardHtml).join('')}</div>`; wire(); return; }
     content.className = '';
     const groups = allMods.map((m) => ({ m, apps: allApps.filter((a) => a.modulo === m.id) })).filter((g) => g.apps.length);
     const sin = allApps.filter((a) => !allMods.some((m) => m.id === a.modulo));
-    content.innerHTML = groups.map((g) => `<section class="group"><h2>${esc(g.m.nombre)} <button data-mod="${esc(g.m.id)}">Ver módulo →</button></h2><div class="grid">${g.apps.map(cardHtml).join('')}</div></section>`).join('') +
+    content.innerHTML = top + groups.map((g) => `<section class="group"><h2>${esc(g.m.nombre)} <button data-mod="${esc(g.m.id)}">Ver módulo →</button></h2><div class="grid">${g.apps.map(cardHtml).join('')}</div></section>`).join('') +
       (sin.length ? `<section class="group"><h2>Otras herramientas</h2><div class="grid">${sin.map(cardHtml).join('')}</div></section>` : '');
     content.querySelectorAll('[data-mod]').forEach((b) => b.onclick = () => go(b.dataset.mod));
+    wire();
     return;
   }
   title.textContent = mod.nombre; sub.textContent = mod.descripcion || '';
@@ -311,7 +338,7 @@ function render() {
   if (!apps.length) {
     content.className = ''; content.innerHTML = `<div class="soon-box"><b>Próximamente</b><br>Este módulo todavía no tiene aplicaciones.<br>${isSocio ? 'Asigna una desde Administrar → Aplicaciones.' : ''}</div>`; return;
   }
-  content.className = 'grid'; content.innerHTML = apps.map(cardHtml).join('');
+  content.className = 'grid'; content.innerHTML = apps.map(cardHtml).join(''); wire();
 }
 
 async function load() {
@@ -330,7 +357,7 @@ async function load() {
     if (data.isAdmin) document.getElementById('adminLink').style.display = 'inline-block';
     if (!data.legacy) document.getElementById('accountLink').style.display = 'inline-block';
 
-    allApps = data.apps; allMods = data.modulos || []; isSocio = !!data.isAdmin;
+    me = data; allNotices = data.anuncios || []; allApps = data.apps; allMods = data.modulos || []; isSocio = !!data.isAdmin;
     const h = decodeURIComponent(location.hash.slice(1));
     if (allMods.some((m) => m.id === h)) current = h;
     render();

@@ -46,6 +46,26 @@ exports.handler = safe(async (event) => {
     console.error('portal error: modulos no disponibles -', e.message);
   }
 
+  // Anuncios vigentes para este rol (Fase B3). Si la tabla aún no existe, se omiten.
+  let anuncios = [];
+  try {
+    const hoy = new Date().toISOString().slice(0, 10);
+    anuncios = (await rest.select('portal_anuncios', 'activo=eq.true&order=id.desc&limit=20'))
+      .filter((n) => !n.vence || n.vence >= hoy)
+      .filter((n) => !(n.roles_destino || []).length || n.roles_destino.includes(session.role))
+      .slice(0, 5)
+      .map((n) => ({ id: n.id, titulo: n.titulo, mensaje: n.mensaje }));
+  } catch (e) {
+    console.error('portal error: anuncios no disponibles -', e.message);
+  }
+
+  // Nombres de sucursales para el saludo de Inicio
+  let sucursalesNombres = [];
+  try {
+    const catalogo = await rest.select('portal_sucursales', 'order=orden.asc');
+    sucursalesNombres = catalogo.filter((c) => esSocio || (session.sucursales || []).includes(c.codigo)).map((c) => c.nombre);
+  } catch (e) { /* sin nombres: el saludo omite las sucursales */ }
+
   return json(200, {
     role: session.role,
     roleLabel: ROLE_LABEL[session.role] || session.role,
@@ -54,6 +74,8 @@ exports.handler = safe(async (event) => {
     legacy: false,
     isAdmin: esSocio,
     modulos,
+    anuncios,
+    sucursalesNombres,
     apps,
   });
 });

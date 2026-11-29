@@ -69,7 +69,7 @@
   .dlg h2{ font-family:'Montserrat Alternates', sans-serif; font-size:19px; margin:0 0 18px; }
   .f{ margin-bottom:14px; }
   .f label.t{ display:block; font-size:11px; text-transform:uppercase; letter-spacing:.08em; color:var(--seal); font-weight:700; margin-bottom:6px; }
-  .f input[type=text], .f input[type=email], .f input[type=url], .f input[type=number], .f input[type=password], .f select, .f textarea{
+  .f input[type=text], .f input[type=email], .f input[type=url], .f input[type=number], .f input[type=date], .f input[type=password], .f select, .f textarea{
     width:100%; padding:10px 12px; border-radius:8px; border:1.5px solid var(--border); background:var(--light-gray); font:inherit; font-size:14px; color:var(--elephant); outline:none; }
   .f input:focus, .f select:focus, .f textarea:focus{ border-color:var(--jungle); background:#fff; }
   .f input[readonly]{ opacity:.7; }
@@ -111,6 +111,8 @@
 
 <dialog id="dlgUser"><form class="dlg" id="formUser" method="dialog"></form></dialog>
 <dialog id="dlgApp"><form class="dlg" id="formApp" method="dialog"></form></dialog>
+<dialog id="dlgMod"><form class="dlg" id="formMod" method="dialog"></form></dialog>
+<dialog id="dlgAnu"><form class="dlg" id="formAnu" method="dialog"></form></dialog>
 
 <script>
 const esc = (t) => String(t == null ? '' : t).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -118,7 +120,7 @@ const ROLE_LABEL = { socios: 'Socios', lideres: 'Líderes', gerentes: 'Gerentes'
 const ESTADO_LABEL = { disponible: 'Disponible', en_desarrollo: 'En desarrollo', proximamente: 'Próximamente', inactiva: 'Inactiva' };
 const LEGACY_TIERS = ['socios', 'lideres', 'gerentes', 'equipo'];
 
-const S = { legacy: false, tab: 'usuarios', users: [], apps: [], sucursales: [], roles: [], estados: [], modulos: [], yo: null, eventos: [] };
+const S = { legacy: false, tab: 'usuarios', users: [], apps: [], sucursales: [], roles: [], estados: [], modulos: [], anuncios: [], yo: null, eventos: [] };
 const main = document.getElementById('main');
 
 async function api(path, opts = {}) {
@@ -142,10 +144,12 @@ async function init() {
 }
 async function loadUsers() { const d = await api('/api/admin-users'); Object.assign(S, { users: d.users, sucursales: d.sucursales, roles: d.roles, yo: d.yo }); }
 async function loadApps() { const d = await api('/api/admin-apps'); Object.assign(S, { apps: d.apps, estados: d.estados, modulos: d.modulos || [] }); if (!S.roles.length) S.roles = d.roles; if (!S.sucursales.length) S.sucursales = d.sucursales; }
+async function loadModulos() { const d = await api('/api/admin-modulos'); S.modulos = d.modulos; }
+async function loadAnuncios() { const d = await api('/api/admin-anuncios'); S.anuncios = d.anuncios; }
 async function loadAudit() { const d = await api('/api/admin-audit'); S.eventos = d.eventos; }
 
 function render() {
-  const tabs = [['usuarios', 'Usuarios'], ['importar', 'Importar usuarios'], ['apps', 'Aplicaciones'], ['auditoria', 'Auditoría']];
+  const tabs = [['usuarios', 'Usuarios'], ['importar', 'Importar usuarios'], ['apps', 'Aplicaciones'], ['modulos', 'Módulos'], ['anuncios', 'Anuncios'], ['auditoria', 'Auditoría']];
   if (S.legacy) tabs.push(['niveles', 'Contraseñas por nivel (temporal)']);
   main.innerHTML = `
     <h1>Administración</h1>
@@ -155,13 +159,15 @@ function render() {
     <div id="panel"></div>`;
   main.querySelectorAll('.tab').forEach((b) => b.addEventListener('click', async () => {
     S.tab = b.dataset.tab;
-    if (S.tab === 'auditoria') await loadAudit();
+    try { if (S.tab === 'auditoria') await loadAudit(); else if (S.tab === 'modulos') await loadModulos(); else if (S.tab === 'anuncios') await loadAnuncios(); } catch (_) { /* se mostrará vacío */ }
     render();
   }));
   const p = document.getElementById('panel');
   if (S.tab === 'usuarios') renderUsers(p);
   else if (S.tab === 'importar') renderImport(p);
   else if (S.tab === 'apps') renderApps(p);
+  else if (S.tab === 'modulos') renderModulos(p);
+  else if (S.tab === 'anuncios') renderAnuncios(p);
   else if (S.tab === 'auditoria') renderAudit(p);
   else renderNiveles(p);
 }
@@ -288,6 +294,93 @@ function openApp(a) {
   };
 }
 
+
+/* ---------- Módulos ---------- */
+function renderModulos(p) {
+  p.innerHTML = `
+    <div class="toolbar"><span class="hint">Organizan el menú lateral del portal · un módulo oculto desaparece para todos</span><button id="newMod">+ Nuevo módulo</button></div>
+    <div class="card">${S.modulos.length ? `<table><thead><tr><th>Módulo</th><th>Apps</th><th>Orden</th><th>Estado</th><th></th></tr></thead><tbody>
+      ${S.modulos.map((m) => `<tr>
+        <td><div class="main">${esc(m.nombre)}</div><div class="small">${esc(m.descripcion || '')}</div></td>
+        <td>${esc(m.apps == null ? '—' : m.apps)}</td>
+        <td>${esc(m.orden)}</td>
+        <td>${chip(m.visible ? 'Visible' : 'Oculto', m.visible ? 'ok' : 'off')}</td>
+        <td><div class="actions"><button class="ghost sm" data-editmod="${esc(m.id)}">Editar</button></div></td></tr>`).join('')}</tbody></table>` : '<div class="empty">No hay módulos. ¿Ya corriste el SQL de la Fase B1?</div>'}</div>
+    <p class="msg" id="modMsg"></p>`;
+  document.getElementById('newMod').onclick = () => openMod(null);
+  p.querySelectorAll('[data-editmod]').forEach((b) => b.onclick = () => openMod(S.modulos.find((m) => m.id === b.dataset.editmod)));
+}
+function openMod(m) {
+  const f = document.getElementById('formMod'); const edit = !!m;
+  f.innerHTML = `
+    <h2>${edit ? 'Editar módulo' : 'Nuevo módulo'}</h2>
+    ${edit ? '' : '<div class="f"><label class="t">Identificador</label><input type="text" name="id" required pattern="[a-z0-9][a-z0-9\\-]{1,40}" placeholder="ej. calidad"><div class="help">Solo minúsculas, números y guiones. No se puede cambiar después.</div></div>'}
+    <div class="f"><label class="t">Nombre</label><input type="text" name="nombre" required maxlength="60" value="${esc(m ? m.nombre : '')}"></div>
+    <div class="f"><label class="t">Descripción</label><input type="text" name="descripcion" maxlength="200" value="${esc(m ? m.descripcion : '')}"><div class="help">Aparece debajo del título al abrir el módulo.</div></div>
+    <div class="f"><label class="t">Orden</label><input type="number" name="orden" step="1" value="${esc(m ? m.orden : 0)}"><div class="help">Menor número = más arriba en el menú.</div></div>
+    <div class="f"><div class="checks"><label><input type="checkbox" name="visible" ${!m || m.visible ? 'checked' : ''}> Visible en el menú</label></div></div>
+    <p class="msg" id="dlgModMsg"></p>
+    <div class="dlg-actions"><button type="button" class="ghost" id="cancelMod">Cancelar</button><button type="submit" id="saveMod">Guardar</button></div>`;
+  const dlg = document.getElementById('dlgMod'); dlg.showModal();
+  document.getElementById('cancelMod').onclick = () => dlg.close();
+  f.onsubmit = async (e) => {
+    e.preventDefault(); const btn = document.getElementById('saveMod'); btn.disabled = true;
+    const body = { nombre: f.nombre.value.trim(), descripcion: f.descripcion.value.trim(), orden: f.orden.value, visible: f.visible.checked };
+    try {
+      if (edit) { body.id = m.id; await api('/api/admin-modulos', { method: 'PUT', body }); }
+      else { body.id = f.id.value.trim().toLowerCase(); await api('/api/admin-modulos', { method: 'POST', body }); }
+      dlg.close(); await loadModulos(); render(); say('modMsg', 'Guardado.', true);
+    } catch (err) { say('dlgModMsg', err.message, false); btn.disabled = false; }
+  };
+}
+
+/* ---------- Anuncios ---------- */
+function renderAnuncios(p) {
+  const hoy = new Date().toISOString().slice(0, 10);
+  const estado = (a) => !a.activo ? ['Pausado', 'off'] : (a.vence && a.vence < hoy ? ['Vencido', 'off'] : ['Publicado', 'ok']);
+  p.innerHTML = `
+    <div class="toolbar"><span class="hint">Mensajes cortos que aparecen arriba en Inicio · máximo 5 a la vez</span><button id="newAnu">+ Nuevo anuncio</button></div>
+    <div class="card">${S.anuncios.length ? `<table><thead><tr><th>Anuncio</th><th>Lo ven</th><th>Vence</th><th>Estado</th><th></th></tr></thead><tbody>
+      ${S.anuncios.map((a) => { const [t, c] = estado(a); return `<tr>
+        <td><div class="main">${esc(a.titulo)}</div><div class="small">${esc(a.mensaje)}</div></td>
+        <td><div class="chips">${(a.roles_destino || []).length ? a.roles_destino.map((r) => chip(ROLE_LABEL[r] || r, r)).join('') : chip('Todos')}</div></td>
+        <td>${a.vence ? esc(a.vence) : '<span class="small">Sin fecha</span>'}</td>
+        <td>${chip(t, c)}</td>
+        <td><div class="actions"><button class="ghost sm" data-editanu="${esc(a.id)}">Editar</button><button class="ghost sm" data-delanu="${esc(a.id)}">Eliminar</button></div></td></tr>`; }).join('')}</tbody></table>` : '<div class="empty">Todavía no hay anuncios. ¿Ya corriste el SQL de la Fase B3?</div>'}</div>
+    <p class="msg" id="anuMsg"></p>`;
+  document.getElementById('newAnu').onclick = () => openAnu(null);
+  p.querySelectorAll('[data-editanu]').forEach((b) => b.onclick = () => openAnu(S.anuncios.find((a) => String(a.id) === b.dataset.editanu)));
+  p.querySelectorAll('[data-delanu]').forEach((b) => b.onclick = async () => {
+    const a = S.anuncios.find((x) => String(x.id) === b.dataset.delanu);
+    if (!confirm(`¿Eliminar el anuncio “${a.titulo}”?`)) return;
+    try { await api('/api/admin-anuncios?id=' + encodeURIComponent(a.id), { method: 'DELETE' }); await loadAnuncios(); render(); say('anuMsg', 'Anuncio eliminado.', true); }
+    catch (err) { say('anuMsg', err.message, false); }
+  });
+}
+function openAnu(a) {
+  const f = document.getElementById('formAnu'); const edit = !!a;
+  f.innerHTML = `
+    <h2>${edit ? 'Editar anuncio' : 'Nuevo anuncio'}</h2>
+    <div class="f"><label class="t">Título</label><input type="text" name="titulo" required maxlength="100" value="${esc(a ? a.titulo : '')}"></div>
+    <div class="f"><label class="t">Mensaje (opcional)</label><textarea name="mensaje" maxlength="500" rows="3" style="width:100%;padding:10px;border:1.5px solid var(--border);border-radius:8px;font:inherit;">${esc(a ? a.mensaje : '')}</textarea></div>
+    <div class="f"><label class="t">Quiénes lo ven</label><div class="checks">${checks('rol', S.roles.map((r) => ({ v: r, t: ROLE_LABEL[r] })), a ? a.roles_destino : [])}</div>
+      <div class="help">Sin marcar ninguno = lo ven todos.</div></div>
+    <div class="f"><label class="t">Se muestra hasta (opcional)</label><input type="date" name="vence" value="${esc(a && a.vence ? a.vence : '')}"></div>
+    <div class="f"><div class="checks"><label><input type="checkbox" name="activo" ${!a || a.activo ? 'checked' : ''}> Publicado</label></div></div>
+    <p class="msg" id="dlgAnuMsg"></p>
+    <div class="dlg-actions"><button type="button" class="ghost" id="cancelAnu">Cancelar</button><button type="submit" id="saveAnu">Guardar</button></div>`;
+  const dlg = document.getElementById('dlgAnu'); dlg.showModal();
+  document.getElementById('cancelAnu').onclick = () => dlg.close();
+  f.onsubmit = async (e) => {
+    e.preventDefault(); const btn = document.getElementById('saveAnu'); btn.disabled = true;
+    const body = { titulo: f.titulo.value.trim(), mensaje: f.mensaje.value.trim(), roles_destino: picked(f, 'rol'), vence: f.vence.value || null, activo: f.activo.checked };
+    try {
+      if (edit) { body.id = a.id; await api('/api/admin-anuncios', { method: 'PUT', body }); }
+      else await api('/api/admin-anuncios', { method: 'POST', body });
+      dlg.close(); await loadAnuncios(); render(); say('anuMsg', 'Guardado.', true);
+    } catch (err) { say('dlgAnuMsg', err.message, false); btn.disabled = false; }
+  };
+}
 
 /* ---------- Importar usuarios (carga masiva desde Excel) ---------- */
 const IMP = { rows: [], running: false, finished: false, filename: '' };
